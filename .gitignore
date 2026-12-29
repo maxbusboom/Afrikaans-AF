@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+.pytest_cache/
+# Downloads and built dictionaries: `python -m afrikaans.build`
+data/
+# Your library and vocabulary
+var/
+.DS_Store

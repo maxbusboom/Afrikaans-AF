@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Afrikaans reader</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <nav aria-label="Main">
+    <a href="#/" data-nav="library">Library</a>
+    <a href="#/words" data-nav="words">My words</a>
+  </nav>
+  <form id="find" role="search">
+    <label class="sr" for="q">Look up or split a word</label>
+    <input id="q" type="search" placeholder="Look up or split a word" autocomplete="off" autocapitalize="off" spellcheck="false" lang="af" maxlength="100">
+  </form>
+</header>
+<div id="layout">
+  <main id="main" tabindex="-1"></main>
+  <aside id="panel" aria-label="Word" hidden></aside>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
