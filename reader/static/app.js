@@ -161,9 +161,8 @@ function drawPage() {
   let body;
   if (page.status === 'waiting') body = h('div', {class: 'notice'}, h('h2', {}, 'Reading this page'), h('p', {}, 'This usually takes a few seconds.'));
   else if (page.status === 'failed') body = h('div', {class: 'notice'}, h('h2', {}, 'This page could not be read'), h('p', {}, page.error));
-  else if (!page.text) body = h('div', {class: 'notice'}, h('h2', {}, 'No text found on this page'),
-    h('p', {}, 'If there is text, the picture may be sideways or too dark. “Scan again” can turn it.'),
-    page.has_image && h('img', {src: imageUrl(), alt: 'The page as scanned', width: '300'}));
+  else if (!page.text) body = [h('p', {class: 'key small'}, page.has_image ? 'No words on this page. If you can see some, choose “Scan again”.' : 'This page is empty.'),
+    page.has_image && h('div', {class: 'scan'}, h('img', {src: imageUrl(), alt: 'The page'}))];
   else body = view === 'page' ? scanView() : textView();
   const key = prefs.colour !== 'off' && page.text && h('div', {class: 'key small'},
     prefs.colour === 'pos'

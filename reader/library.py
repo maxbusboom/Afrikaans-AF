@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS vocab(
 """
 
 
+# Raise this when pages would be read better than before: they are then read again,
+# except pages with corrections made by hand.
+READER_VERSION = 2
+
+
 class Library:
     def __init__(self, root: Path):
         self.root = root
@@ -31,6 +36,11 @@ class Library:
         self.files.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self.db.executescript("PRAGMA journal_mode=WAL;" + SCHEMA)
+        if "edited" not in {r["name"] for r in self.db.execute("PRAGMA table_info(pages)")}:
+            self.db.execute("ALTER TABLE pages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
+        if self.db.execute("PRAGMA user_version").fetchone()[0] < READER_VERSION:
+            self.db.execute("UPDATE pages SET status='waiting' WHERE origin IN ('ocr','pdf') AND NOT edited")
+            self.db.execute(f"PRAGMA user_version={READER_VERSION}")
 
     @property
     def db(self) -> sqlite3.Connection:
@@ -85,9 +95,10 @@ class Library:
         r = self.db.execute("SELECT * FROM pages WHERE document_id=? AND n=?", (doc, n)).fetchone()
         return {**dict(r), "words": json.loads(r["words"])} if r else None
 
-    def save_page(self, doc: str, n: int, text: str, words: list[dict], origin: str) -> None:
-        self.db.execute("UPDATE pages SET status='done', error=NULL, text=?, words=?, origin=? WHERE document_id=? AND n=?",
-                        (text, json.dumps(words, ensure_ascii=False), origin, doc, n))
+    def save_page(self, doc: str, n: int, text: str, words: list[dict], origin: str, edited: bool = False) -> None:
+        self.db.execute("UPDATE pages SET status='done', error=NULL, text=?, words=?, origin=?, edited=? "
+                        "WHERE document_id=? AND n=?",
+                        (text, json.dumps(words, ensure_ascii=False), origin, edited, doc, n))
 
     def set_status(self, doc: str, n: int, status: str, error: str | None = None) -> None:
         self.db.execute("UPDATE pages SET status=?, error=? WHERE document_id=? AND n=?", (status, error, doc, n))

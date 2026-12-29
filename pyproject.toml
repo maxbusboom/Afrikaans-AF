@@ -9,6 +9,7 @@ dependencies = [
   "python-multipart>=0.0.12",
   "pypdfium2>=4.30",
   "pillow>=11",
+  "numpy>=2.6.0",
 ]
 
 [dependency-groups]

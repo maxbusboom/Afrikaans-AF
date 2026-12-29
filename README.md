@@ -56,6 +56,7 @@ The last figure comes from government text. The other 5% are mostly correct word
 | `afrikaans/splitter.py` | The compound splitter |
 | `afrikaans/morphology.py` | Inflection and derivation rules |
 | `reader/scan.py` | OCR, PDF text, and where each word sits on the page |
+| `reader/lettering.py` | Finds the words on illustrated pages, such as picture books |
 | `reader/server.py`, `reader/static/` | The web app (plain JavaScript, no build step) |
 | `data/`, `var/` | Built dictionaries; your library. Neither is in git. |
 

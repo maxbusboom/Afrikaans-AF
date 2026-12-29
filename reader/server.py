@@ -20,7 +20,7 @@ from afrikaans.analyser import Analyser
 from afrikaans.build import SOURCES
 
 from .library import Library
-from .scan import Pdf, ScanError, assemble, ocr, open_image
+from .scan import Pdf, ScanError, assemble, ocr, open_image, read_pdf_page
 
 log = logging.getLogger("reader")
 STATIC = Path(__file__).parent / "static"
@@ -59,23 +59,18 @@ class Reader:
             if path is None:
                 return  # deleted while it waited
             picture = lib.folder(doc) / f"{n}.jpg"
-            lines, origin = [], "ocr"
-            if path.suffix == ".pdf":
-                pdf = Pdf(path)
-                if not force_ocr and (lines := pdf.text_lines(n)):
-                    origin = "pdf"
-                img = pdf.render(n)
-            else:
-                img = open_image(path)
+            known, mend = self.analyser.is_word, self.analyser.repair
+            pdf = Pdf(path) if path.suffix == ".pdf" else None
+            img = pdf.render(n) if pdf else open_image(path)
             if turn:
                 img = img.rotate(-turn, expand=True)
             shown = img.copy()
             shown.thumbnail((2000, 2000), Image.LANCZOS)
             shown.save(picture, quality=82)
-            if not lines:
-                lines = ocr(img)
-                for word in (w for ln in lines for w in ln.words):
-                    word.text = self.analyser.repair_accents(word.text)
+            if pdf and not force_ocr:
+                lines, origin = read_pdf_page(pdf, n, img, known, mend)
+            else:
+                lines, origin = ocr(img, known, mend), "ocr"
             text, words = assemble(lines, self.analyser.join_line_break)
             lib.save_page(doc, n, text, words, origin)
         except ScanError as e:
@@ -289,7 +284,7 @@ def create_app(root: Path) -> FastAPI:
             elif w["end"] >= body.end:
                 w["end"] += shift
                 w["conf"] = None  # a person has checked it
-        lib.save_page(doc, n, p["text"][:body.start] + new + p["text"][body.end:], p["words"], p["origin"])
+        lib.save_page(doc, n, p["text"][:body.start] + new + p["text"][body.end:], p["words"], p["origin"], edited=True)
         return page(doc, n)
 
     # words -------------------------------------------------------------

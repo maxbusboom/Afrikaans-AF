@@ -110,3 +110,7 @@ def test_misread_accents(af):
     fixed = af.repair_accents
     assert (fixed("Mêre,"), fixed("reen"), fixed("huis"), fixed("wêreld")) == ("Môre,", "reën", "huis", "wêreld")
     assert fixed("Pretoria") == "Pretoria" and fixed("xêqz") == "xêqz"
+
+
+def test_misread_exclamation_marks(af):
+    assert (af.repair("neel”"), af.repair("skool"), af.repair("Mêre")) == ("nee!”", "skool", "Môre")

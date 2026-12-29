@@ -274,6 +274,13 @@ class Analyser:
                 out += [key[:i] + c + key[i + 1:], key[:i] + c + key[i:]]
         return [w for w in dict.fromkeys(out) if w != key and self._real(w)][:limit]
 
+    def repair(self, text: str) -> str:
+        """Undo typical scanning mistakes in one word, where the dictionaries leave no doubt."""
+        m = re.fullmatch(r"(\W*)([^\W\d_]{3,})([lI1])([\"”’']?)", text)
+        if m and not self._real(normalise(m[2] + m[3])) and self._real(normalise(m[2])):
+            return f"{m[1]}{m[2]}!{m[4]}"          # neel” > nee!”
+        return self.repair_accents(text)
+
     def repair_accents(self, text: str) -> str:
         """Undo a misread accent (mêre for môre) in one scanned word.
 
@@ -301,6 +308,12 @@ class Analyser:
 
     def _real(self, key: str) -> bool:
         return key in self.listed or key in self.glossed
+
+    def is_word(self, text: str) -> bool:
+        """Is this, punctuation aside, a word the dictionaries can account for?"""
+        words = [normalise(m.group()) for m in TOKEN.finditer(text) if m.lastgroup in ("word", "art")]
+        return bool(words) and all(
+            self._real(w) or (len(w) > 4 and self.lookup(w).kind not in ("unknown", "partial")) for w in words)
 
     # ------------------------------------------------------------ text
 
