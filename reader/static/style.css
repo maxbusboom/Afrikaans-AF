@@ -2,22 +2,26 @@
    behind text and as swatches, never as text colour, so contrast does not depend on them. */
 :root {
   color-scheme: light dark;
-  --ground: light-dark(#eef2ef, #101816);
-  --sheet: light-dark(#ffffff, #18221f);
-  --ink: light-dark(#14211e, #e4ece8);
-  --quiet: light-dark(#52635d, #9db0a9);
-  --rule: light-dark(#d3ddd8, #2c3a36);
-  --deep: light-dark(#17463f, #8fd0c0);
-  --on-deep: light-dark(#ffffff, #0d1b18);
-  --wash: light-dark(#dfeae5, #21312d);
-  --seam: light-dark(#b87a00, #f0b429);
-  --bad: light-dark(#a3271f, #ff9d92);
-  --noun: 47 111 178; --verb: 196 62 84; --adj: 58 140 74; --adv: 142 84 186;
+  /* The flag of South Africa: green, gold, red, blue, black and white. */
+  --green: #007749; --gold: #ffb81c;
+  --ground: light-dark(#f1f6f3, #0b100e);
+  --sheet: light-dark(#ffffff, #141b18);
+  --ink: light-dark(#0a0f0d, #eef3f0);
+  --quiet: light-dark(#4d5c55, #a3b3ab);
+  --rule: light-dark(#cfdcd5, #2b3832);
+  --deep: light-dark(#007749, #5fd0a0);
+  --on-deep: light-dark(#ffffff, #06140d);
+  --link: light-dark(#001489, #a3b4ff);
+  --wash: light-dark(#dcefe5, #1c2b24);
+  --seam: light-dark(#a06a00, #ffb81c);
+  --bad: light-dark(#c0261c, #ff9288);
+  --noun: 0 20 137; --verb: 224 60 49; --adj: 0 119 73; --adv: 255 184 28;
   --read: Charter, "Bitstream Charter", "Iowan Old Style", "Noto Serif", Cambria, Georgia, serif;
   --ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --text-size: 20px;
 }
-@media (prefers-color-scheme: dark) { :root { --t: .3; } }
+/* The flag's blue is too dark to see on a dark page. */
+@media (prefers-color-scheme: dark) { :root { --t: .36; } .text, .key { --noun: 92 120 255; --adj: 0 168 104; } }
 @media (prefers-color-scheme: light) { :root { --t: .15; } }
 
 * { box-sizing: border-box; }
@@ -25,7 +29,7 @@ html, body { height: 100%; margin: 0; }
 body { background: var(--ground); color: var(--ink); font: 15px/1.5 var(--ui); display: flex; flex-direction: column; }
 h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
-a { color: var(--deep); }
+a { color: var(--link); }
 [hidden] { display: none !important; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 :focus-visible { outline: 2px solid var(--deep); outline-offset: 2px; }
@@ -43,10 +47,13 @@ button:disabled { opacity: .45; cursor: default; }
 input, textarea, select { background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 10px; min-height: 36px; width: 100%; }
 textarea { min-height: 180px; resize: vertical; font-family: var(--read); font-size: 17px; }
 
-.bar { display: flex; align-items: center; gap: 16px; padding: 8px 20px; border-bottom: 1px solid var(--rule); background: var(--sheet); }
+.bar { display: flex; align-items: center; gap: 16px; padding: 8px 20px; border-bottom: 4px solid var(--gold); background: var(--green); }
+.logo { flex: none; line-height: 0; border-radius: 3px; }
+.logo img { display: block; border-radius: 3px; box-shadow: 0 0 0 1px #fff; }
+.bar :focus-visible { outline-color: var(--gold); }
 .bar nav { display: flex; gap: 4px; }
-.bar nav a { padding: 6px 10px; border-radius: 6px; text-decoration: none; color: var(--quiet); font-weight: 500; white-space: nowrap; }
-.bar nav a[aria-current] { color: var(--ink); background: var(--wash); }
+.bar nav a { padding: 6px 10px; border-radius: 6px; text-decoration: none; color: #fff; font-weight: 500; white-space: nowrap; }
+.bar nav a[aria-current] { color: #000; background: var(--gold); }
 #find { margin-left: auto; width: min(300px, 50%); }
 
 #layout { flex: 1; min-height: 0; display: flex; }
@@ -92,15 +99,15 @@ img.thumb { padding: 0 !important; }
 .text .w { padding: .08em 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .scan .w { position: absolute; }
 .w.noun { background: rgb(var(--noun) / var(--t)); } .w.verb { background: rgb(var(--verb) / var(--t)); }
-.w.adj { background: rgb(var(--adj) / var(--t)); } .w.adv { background: rgb(var(--adv) / var(--t)); }
+.w.adj { background: rgb(var(--adj) / var(--t)); } .w.adv { background: rgb(var(--adv) / max(var(--t), .34)); }
 .scan .w.noun, .scan .w.verb, .scan .w.adj, .scan .w.adv { --t: .16; }
 .w.made { box-shadow: inset 0 -2px 0 var(--seam); }
 .w.lost { text-decoration: underline wavy var(--bad) 1px; text-underline-offset: 4px; }
-.scan .w.lost { box-shadow: inset 0 -2px 0 #a3271f; }
+.scan .w.lost { box-shadow: inset 0 -2px 0 #c0261c; }
 .w:hover { outline: 1px solid var(--quiet); }
 .w.pair { outline: 2px dashed var(--seam); outline-offset: 1px; }
 .w.on { outline: 2px solid var(--deep); outline-offset: 1px; }
-.scan .w.on { outline-color: #17463f; background: rgb(23 70 63 / .2); }
+.scan .w.on { outline-color: #007749; background: rgb(0 119 73 / .2); }
 .notice { max-width: 560px; margin: 80px auto; text-align: center; padding: 0 24px; }
 .notice p { margin: 8px 0 16px; color: var(--quiet); }
 
