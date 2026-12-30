@@ -59,6 +59,7 @@ textarea { min-height: 180px; resize: vertical; font-family: var(--read); font-s
 .drop.over { border-color: var(--deep); background: var(--wash); }
 .drop h1 { font: 600 26px/1.2 var(--read); text-wrap: balance; }
 .drop p { color: var(--quiet); margin: 8px auto 18px; max-width: 48ch; }
+.drop .kept { margin: 16px auto 0; max-width: 60ch; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .drop .row { justify-content: center; }
 #paste { text-align: left; margin-top: 18px; display: grid; gap: 8px; }

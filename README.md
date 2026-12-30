@@ -2,11 +2,21 @@
 
 A small web app for reading Afrikaans. Add a scan, a photo of a page, a PDF or some text. Every word can be looked up, and long words are taken apart into pieces you can look up too.
 
-It runs on your own computer. Your documents and saved words are not sent anywhere.
+**Use it at <https://maxbusboom.github.io/Afrikaans-AF/>.** There is nothing to install and no account.
 
-## Set up
+## Where your files go
 
-You need [uv](https://docs.astral.sh/uv/) and Tesseract (`brew install tesseract`). The Afrikaans OCR model is downloaded for you.
+The library starts empty. The PDFs you add are saved in your own browser, on your own device, along with your saved words, and they are there when you come back. They are never uploaded: the site is only files, and all the reading happens on your device. This also means that:
+
+- your library doesn't follow you to another browser or device
+- clearing the site's data, or using a private window, loses it
+- Safari may clear it if you don't visit for a week, unless you add the site to your Home Screen or Dock
+
+The first visit downloads about 10 MB, and the first file you add another 7 MB. The first scan (a page with no text of its own) needs 13 MB more.
+
+## Run it on your own computer
+
+This is only needed for working on the code, or for keeping a library in a folder rather than a browser. You need [uv](https://docs.astral.sh/uv/) and Tesseract (`brew install tesseract`). The Afrikaans OCR model is downloaded for you.
 
 ```bash
 uv run python -m afrikaans.build   # once: downloads the dictionaries and trains the splitter
@@ -16,6 +26,22 @@ uv run python -m reader            # then open http://localhost:7440
 The build takes about five minutes. Nearly all of that is streaming a 3 GB Wiktionary file, of which it keeps 1 MB.
 
 To read on your phone, run `uv run python -m reader --host 0.0.0.0` and open your computer's IP address on port 7440. There are no accounts, so anyone on the same network can then open your library.
+
+## The website
+
+The site is the same Python, run in the browser by [Pyodide](https://pyodide.org), with Tesseract compiled to WebAssembly. Every push to `main` publishes it to GitHub Pages (`.github/workflows/site.yml`). To build it yourself, after building the dictionaries:
+
+```bash
+uv run python -m reader.site --data        # pack the dictionaries into data/site
+uv run python -m reader.site               # write the site to dist/
+python3 -m http.server -d dist 8000        # then open http://localhost:8000
+```
+
+The dictionaries are too large for git, so the workflow takes them from the `data` release. After rebuilding them, run the first command and then:
+
+```bash
+gh release upload data data/site/* --clobber && gh workflow run site.yml
+```
 
 ## How a word is looked up
 
@@ -57,10 +83,14 @@ The last figure comes from government text. The other 5% are mostly correct word
 | `afrikaans/morphology.py` | Inflection and derivation rules |
 | `reader/scan.py` | OCR, PDF text, and where each word sits on the page |
 | `reader/lettering.py` | Finds the words on illustrated pages, such as picture books |
-| `reader/server.py`, `reader/static/` | The web app (plain JavaScript, no build step) |
-| `data/`, `var/` | Built dictionaries; your library. Neither is in git. |
+| `reader/core.py` | What the app does with files and words, shared by the website and the server |
+| `reader/static/` | The page itself (plain JavaScript, no build step) |
+| `reader/web/`, `reader/browser.py` | The website: saving in the browser, and running the Python there |
+| `reader/site.py` | Builds the website |
+| `reader/server.py`, `reader/library.py` | The version that runs on your own computer |
+| `data/`, `var/`, `dist/` | Built dictionaries; your library; the built website. None is in git. |
 
-Run the tests with `uv run pytest`.
+Run the tests with `uv run pytest`. The website's tests need Chrome and a built `dist/`, and are skipped without them.
 
 ## Sources and licences
 
@@ -74,4 +104,4 @@ Run the tests with `uv run pytest`.
 | [UD Afrikaans-AfriBooms](https://github.com/UniversalDependencies/UD_Afrikaans-AfriBooms) | Training the part-of-speech tagger | CC BY-SA 4.0 |
 | [Tesseract](https://github.com/tesseract-ocr/tessdata_best) Afrikaans model | OCR | Apache 2.0 |
 
-All of these allow redistribution, but the built `data/dictionary.sqlite` mixes GPL and CC BY-SA material. Check the terms before you publish that file.
+All of these allow redistribution, but not all of them can be combined in one file. The website therefore keeps the dictionaries in separate files by licence and joins them in the visitor's browser. Its [LICENCES.txt](https://maxbusboom.github.io/Afrikaans-AF/LICENCES.txt) says which is which. The `data/dictionary.sqlite` you build for yourself does mix them, so don't publish that file.

@@ -1,40 +1,29 @@
 """The web app.   uv run python -m reader"""
 from __future__ import annotations
 
-import html
 import ipaddress
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 from afrikaans.analyser import Analyser
-from afrikaans.build import SOURCES
+from afrikaans.sources import SOURCES
 
+from . import core
+from .core import MAX_TEXT, Problem
 from .library import Library
-from .scan import Pdf, ScanError, assemble, ocr, open_image, read_pdf_page
+from .scan import ScanError
 
 log = logging.getLogger("reader")
 STATIC = Path(__file__).parent / "static"
 MAX_UPLOAD = 200 * 1024 * 1024
-MAX_PAGES = 1500
-MAX_TEXT = 2_000_000
-PAGE_CHARS = 3500
-
-SAMPLE = """Die ou visserman het vroegoggend sy visnette in die vissersbootjie gelaai. Sy kleindogter het op die hawemuur gestaan en vir hom gewaai. “Pasop vir die suidoostewind!” het sy geroep, maar hy het net gelag en sy strooihoed opgesit.
-
-Teen skemeraand was die hele dorpsgemeenskap by die vuurtoring. Die vissersvroue het koffie uitgedeel en niemand het ’n woord gesê nie. Toe sien hulle die bootjie se liggie tussen die branders, en die kinders begin hande klap.
-
-Die volgende môre staan die oubaas weer vroeg op. Hy hang sy reënjas oor die stoelleuning en skakel die radio af. “Vandag bly ek by die huis,” sê hy, “en ek skryf ’n brief aan die weerkantoor.”"""
-
 
 class Reader:
     """Holds the analyser, the library and the queue of pages being read."""
@@ -58,20 +47,9 @@ class Reader:
             path = lib.file(doc)
             if path is None:
                 return  # deleted while it waited
-            picture = lib.folder(doc) / f"{n}.jpg"
-            known, mend = self.analyser.is_word, self.analyser.repair
-            pdf = Pdf(path) if path.suffix == ".pdf" else None
-            img = pdf.render(n) if pdf else open_image(path)
-            if turn:
-                img = img.rotate(-turn, expand=True)
-            shown = img.copy()
-            shown.thumbnail((2000, 2000), Image.LANCZOS)
-            shown.save(picture, quality=82)
-            if pdf and not force_ocr:
-                lines, origin = read_pdf_page(pdf, n, img, known, mend)
-            else:
-                lines, origin = ocr(img, known, mend), "ocr"
-            text, words = assemble(lines, self.analyser.join_line_break)
+            jpeg, text, words, origin = core.read_page(
+                self.analyser, path, "pdf" if path.suffix == ".pdf" else "image", n, force_ocr, turn)
+            (lib.folder(doc) / f"{n}.jpg").write_bytes(jpeg)
             lib.save_page(doc, n, text, words, origin)
         except ScanError as e:
             lib.set_status(doc, n, "failed", str(e))
@@ -79,21 +57,6 @@ class Reader:
             log.exception("page %s of %s", n, doc)
             if lib.folder(doc).exists():
                 lib.set_status(doc, n, "failed", "This page could not be read. The server log has the details.")
-
-
-def split_text(text: str) -> list[str]:
-    """Pasted text has no pages, so cut it at paragraph ends."""
-    pages, page = [], ""
-    for para in text.replace("\r\n", "\n").split("\n\n"):
-        while len(para) > PAGE_CHARS * 2:
-            cut = para.rfind(". ", 0, PAGE_CHARS) + 1 or PAGE_CHARS
-            pages.append((page + para[:cut]).strip())
-            page, para = "", para[cut:].lstrip()
-        if page and len(page) + len(para) > PAGE_CHARS:
-            pages.append(page.strip())
-            page = ""
-        page += para + "\n\n"
-    return [p for p in [*pages, page.strip()] if p]
 
 
 class TextIn(BaseModel):
@@ -159,6 +122,10 @@ def create_app(root: Path) -> FastAPI:
             response.headers["Cache-Control"] = "no-cache"
         return response
 
+    @app.exception_handler(Problem)
+    async def problem(_, e: Problem):
+        return JSONResponse({"detail": str(e)}, e.status)
+
     def need_page(doc: str, n: int) -> dict:
         page = lib.page(doc, n)
         if not page:
@@ -176,40 +143,25 @@ def create_app(root: Path) -> FastAPI:
         data = file.file.read(MAX_UPLOAD + 1)
         if len(data) > MAX_UPLOAD:
             raise HTTPException(413, "That file is over 200 MB. Split it and add the parts separately.")
-        title = Path(name).stem[:200] or "Untitled"
-        if data[:1024].lstrip().startswith(b"%PDF"):
-            kind, saved = "pdf", "original.pdf"
-        elif name.lower().endswith((".txt", ".md")):
+        title, kind = core.title_of(name), core.kind_of(name, data[:1024])
+        if kind == "text":
             return paste(TextIn(title=title, text=data.decode("utf-8", errors="replace")[:MAX_TEXT] or " "))
-        else:
-            kind, saved = "image", "original.png"
-            try:
-                img = open_image(data)
-            except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
-                raise HTTPException(415, "That file isn't a PDF, a picture (JPG, PNG, WebP, TIFF) or a text file.")
+        saved = "original.pdf" if kind == "pdf" else "original"
         doc = lib.new_id()
         path = lib.folder(doc) / saved
+        path.write_bytes(data)
         try:
-            if kind == "pdf":
-                path.write_bytes(data)
-                pages = Pdf(path).pages
-                if not 0 < pages <= MAX_PAGES:
-                    raise ScanError(f"This PDF has {pages} pages; the limit is {MAX_PAGES}.")
-            else:
-                img.save(path, compress_level=1)
-                pages = 1
-        except ScanError as e:
+            pages = core.count_pages(path, kind)
+        except Problem:
             lib.delete(doc)
-            raise HTTPException(422, str(e))
+            raise
         lib.add(doc, title, kind, saved, pages)
         reader.queue(doc, pages)
         return lib.document(doc)
 
     @app.post("/api/texts", status_code=201)
     def paste(body: TextIn):
-        pages = split_text(body.text)
-        if not pages:
-            raise HTTPException(422, "There is no text here to read.")
+        pages = core.pages_of(body.text)
         doc = lib.new_id()
         lib.add(doc, body.title.strip() or pages[0].split("\n")[0][:60], "text", None, len(pages))
         for n, text in enumerate(pages):
@@ -218,7 +170,7 @@ def create_app(root: Path) -> FastAPI:
 
     @app.post("/api/sample", status_code=201)
     def sample():
-        return paste(TextIn(title="Die visserman", text=SAMPLE))
+        return paste(TextIn(title="Die visserman", text=core.SAMPLE))
 
     @app.patch("/api/documents/{doc}")
     def rename(doc: str, body: TitleIn):
@@ -271,33 +223,14 @@ def create_app(root: Path) -> FastAPI:
     def fix(doc: str, n: int, body: FixIn):
         """Correct a misread word in the page's text."""
         p = need_page(doc, n)
-        if p["text"][body.start:body.end] != body.was:
-            raise HTTPException(409, "The page has changed since you opened it. Reload it and try again.")
-        new = " ".join(body.text.split())
-        if not new:
-            raise HTTPException(422, "Type the corrected word.")
-        shift = len(new) - (body.end - body.start)
-        for w in p["words"]:
-            if w["start"] >= body.end:
-                w["start"] += shift
-                w["end"] += shift
-            elif w["end"] >= body.end:
-                w["end"] += shift
-                w["conf"] = None  # a person has checked it
-        lib.save_page(doc, n, p["text"][:body.start] + new + p["text"][body.end:], p["words"], p["origin"], edited=True)
+        text, words = core.fix(p["text"], p["words"], body.start, body.end, body.was, body.text)
+        lib.save_page(doc, n, text, words, p["origin"], edited=True)
         return page(doc, n)
 
     # words -------------------------------------------------------------
     @app.get("/api/word")
     def word(q: str, upos: str | None = None):
-        q = q.strip()
-        if not 0 < len(q) <= 100:
-            raise HTTPException(422, "Type one word, up to 100 letters.")
-        a = asdict(reader.analyser.lookup(q, upos))
-        # Show how a dictionary word is built too, but only from published splits.
-        if not a["parts"] and (hit := reader.analyser._annotated(q, q.lower())):
-            a["parts"], a["source"] = hit.parts, hit.source
-        return a
+        return core.look_up(reader.analyser, q, upos)
 
     @app.get("/api/sources")
     def sources():
@@ -322,12 +255,7 @@ def create_app(root: Path) -> FastAPI:
 
     @app.get("/api/vocab/anki")
     def anki():
-        """Anki's own text format: File > Import, no add-on needed."""
-        rows = ["#separator:tab", "#html:true", "#deck:Afrikaans", "#columns:Afrikaans\tEnglish\tParts\tSentence"]
-        for w in reversed(lib.vocab()):
-            rows.append("\t".join(" ".join(html.escape(w[k]).split()) for k in ("lemma", "gloss", "breakdown", "sentence")))
-        return PlainTextResponse("\n".join(rows) + "\n", headers={
-            "Content-Disposition": 'attachment; filename="afrikaans-anki.txt"'})
+        return PlainTextResponse(core.anki(lib.vocab()))
 
     app.mount("/", StaticFiles(directory=STATIC, html=True))
     return app

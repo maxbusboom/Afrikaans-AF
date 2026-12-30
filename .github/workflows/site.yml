@@ -1,0 +1,30 @@
+# Publishes the website to GitHub Pages. See "The website" in README.md.
+name: Website
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the packed dictionaries
+        run: gh release download data --dir data/site
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python3 -m reader.site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+      - id: pages
+        uses: actions/deploy-pages@v5

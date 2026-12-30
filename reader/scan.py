@@ -88,17 +88,12 @@ def score(lines: list[Line], known: Known) -> float:
 
 def ocr(img: Image.Image, known: Known, mend: Mend = str) -> list[Line]:
     """`known` says whether something is a word; `mend` undoes typical misreadings of one."""
-    exe = shutil.which("tesseract")
-    if not exe:
-        raise ScanError("Tesseract is not installed. On a Mac: brew install tesseract")
-    if not (TESSDATA / "afr.traineddata").exists():
-        raise ScanError("The Afrikaans OCR model is missing. Run: uv run python -m afrikaans.build")
     grey = ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=1)
-    lines = drop_junk(mended(whole_page(exe, grey), mend), known)
+    lines = drop_junk(mended(whole_page(grey), mend), known)
     words = [w for ln in lines for w in ln.words if letters(w.text) > 1]
     if len(words) >= 60 and sum(known(w.text) for w in words) >= 0.85 * len(words):
         return lines  # an ordinary page of print, read well
-    other = drop_junk(lettering(exe, grey, known, mend), known)
+    other = drop_junk(lettering(grey, known, mend), known)
     return max(lines, other, key=lambda x: score(x, known))
 
 
@@ -108,16 +103,16 @@ def mended(lines: list[Line], mend: Mend) -> list[Line]:
     return lines
 
 
-def whole_page(exe: str, grey: Image.Image) -> list[Line]:
+def whole_page(grey: Image.Image) -> list[Line]:
     """Let Tesseract work out the layout: right for ordinary printed pages."""
-    lines = read_tsv(tesseract(exe, grey, 3), *grey.size)
+    lines = read_tsv(engine([grey], 3), *grey.size)
     # Tesseract is best with words about 40 pixels tall. If these are small, enlarge and read again.
     tall = [w.box[3] * grey.height for ln in lines for w in ln.words]
     height = statistics.median(tall) if tall else 20
     if height < 26 and max(grey.size) < MAX_SIDE / 1.5:
         scale = min(3, 40 / max(height, 8), MAX_SIDE / max(grey.size))
         big = grey.resize((round(grey.width * scale), round(grey.height * scale)), Image.LANCZOS)
-        lines = read_tsv(tesseract(exe, big, 3), *big.size) or lines
+        lines = read_tsv(engine([big], 3), *big.size) or lines
     return lines
 
 
@@ -127,25 +122,21 @@ TRIES = ((32, False), (36, True), (44, True), (64, True))
 PAD = 40
 
 
-def lettering(exe: str, grey: Image.Image, known: Known, mend: Mend) -> list[Line]:
+def lettering(grey: Image.Image, known: Known, mend: Mend) -> list[Line]:
     """Cut the lines of text out of the artwork first: right for picture books and posters."""
     found = strips(grey)
     if not found:
         return []
-    with tempfile.TemporaryDirectory() as tmp:
-        names = []
-        for i, st in enumerate(found):
-            for cap, thicken in TRIES:
-                k = cap / st.capital
-                size = max(1, round(st.image.width * k)), max(1, round(st.image.height * k))
-                sheet = Image.new("L", (size[0] + 2 * PAD, size[1] + 2 * PAD), 255)
-                line = st.image.resize(size, Image.LANCZOS)
-                sheet.paste(line.filter(ImageFilter.MinFilter(3)) if thicken else line, (PAD, PAD))
-                names.append(f"{tmp}/{i}-{cap}.png")
-                sheet.save(names[-1], compress_level=1)
-        listing = Path(tmp, "list.txt")
-        listing.write_text("\n".join(names))
-        tsv = run_tesseract(exe, str(listing), 7)      # one run for them all: 7 means "this is a single line"
+    sheets = []
+    for st in found:
+        for cap, thicken in TRIES:
+            k = cap / st.capital
+            size = max(1, round(st.image.width * k)), max(1, round(st.image.height * k))
+            sheet = Image.new("L", (size[0] + 2 * PAD, size[1] + 2 * PAD), 255)
+            line = st.image.resize(size, Image.LANCZOS)
+            sheet.paste(line.filter(ImageFilter.MinFilter(3)) if thicken else line, (PAD, PAD))
+            sheets.append(sheet)
+    tsv = engine(sheets, 7)      # 7 means "this is a single line"
     reads: dict[int, list[Word]] = {}
     for r in tsv_words(tsv):
         n = int(r["page_num"]) - 1
@@ -193,21 +184,40 @@ def drop_junk(lines: list[Line], known: Known) -> list[Line]:
     return kept
 
 
-def tesseract(exe: str, grey: Image.Image, psm: int) -> str:
+def png(img: Image.Image) -> bytes:
     buf = io.BytesIO()
-    grey.save(buf, "PNG", compress_level=1)
-    return run_tesseract(exe, "stdin", psm, buf.getvalue())
+    img.save(buf, "PNG", compress_level=1)
+    return buf.getvalue()
 
 
-def run_tesseract(exe: str, source: str, psm: int, data: bytes | None = None) -> str:
-    done = subprocess.run(
-        [exe, source, "stdout", "--tessdata-dir", str(TESSDATA), "-l", "afr", "--psm", str(psm), "--dpi", str(DPI),
-         "-c", "tessedit_create_tsv=1",
-         "-c", "thresholding_method=2"],  # Sauvola: judges light and dark locally, so shadows do less harm
-        input=data, capture_output=True, timeout=300, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+def tesseract(images: list[Image.Image], psm: int) -> str:
+    """Tesseract's TSV output, with the images as pages 1, 2, 3... in one run."""
+    exe = shutil.which("tesseract")
+    if not exe:
+        raise ScanError("Tesseract is not installed. On a Mac: brew install tesseract")
+    if not (TESSDATA / "afr.traineddata").exists():
+        raise ScanError("The Afrikaans OCR model is missing. Run: uv run python -m afrikaans.build")
+    with tempfile.TemporaryDirectory() as tmp:
+        source, data = "stdin", None
+        if len(images) == 1:
+            data = png(images[0])
+        else:
+            names = [Path(tmp, f"{i}.png") for i in range(len(images))]
+            for name, img in zip(names, images):
+                name.write_bytes(png(img))
+            source = f"{tmp}/list.txt"
+            Path(source).write_text("\n".join(map(str, names)))
+        done = subprocess.run(
+            [exe, source, "stdout", "--tessdata-dir", str(TESSDATA), "-l", "afr", "--psm", str(psm), "--dpi", str(DPI),
+             "-c", "tessedit_create_tsv=1",
+             "-c", "thresholding_method=2"],  # Sauvola: judges light and dark locally, so shadows do less harm
+            input=data, capture_output=True, timeout=300, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
     if done.returncode:
         raise ScanError(done.stderr.decode(errors="replace").strip()[-300:] or "Tesseract failed")
     return done.stdout.decode()
+
+
+engine = tesseract      # browser.py swaps in Tesseract's WebAssembly build
 
 
 def tsv_words(tsv: str):

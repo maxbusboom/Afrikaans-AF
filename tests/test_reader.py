@@ -7,8 +7,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
 
+from reader.core import SAMPLE, split_text
 from reader.scan import Line, Word, assemble, mark_paragraphs, ocr
-from reader.server import SAMPLE, create_app, split_text
+from reader.server import create_app
 
 FONT = next(p for p in ("/System/Library/Fonts/Supplemental/Georgia.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf")
             if Path(p).exists())  # Pillow's own font has no ô

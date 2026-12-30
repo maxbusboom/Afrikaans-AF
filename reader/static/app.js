@@ -1,3 +1,5 @@
+import {request as api, picture, where, notices} from './backend.js';
+
 const $ = (s, el = document) => el.querySelector(s);
 const main = $('#main'), panel = $('#panel'), toast = $('#toast');
 const POS = {NOUN: 'noun', PROPN: 'name', VERB: 'verb', AUX: 'helping verb', ADJ: 'adjective', ADV: 'adverb', PRON: 'pronoun',
@@ -22,19 +24,11 @@ function h(tag, attrs = {}, ...kids) {
 const real = kids => kids.flat(9).filter(k => k != null && k !== false && k !== '');
 const fill = (el, ...kids) => el.replaceChildren(...real(kids));
 
-async function api(path, opt = {}) {
-  if (opt.json) opt = {...opt, body: JSON.stringify(opt.json), headers: {'Content-Type': 'application/json'}};
-  let r;
-  try { r = await fetch('/api/' + path, opt); }
-  catch { throw new Error('The reader isn’t running. Start it again, then reload this page.'); }
-  if (!r.ok) {
-    const d = (await r.json().catch(() => ({}))).detail;
-    throw new Error(typeof d === 'string' ? d : 'That didn’t work (error ' + r.status + ').');
-  }
-  return r.status === 204 ? null : r.json();
-}
 let toastTimer;
-function say(msg) { toast.textContent = msg; clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.textContent = '', 5000); }
+function say(msg, stay) { toast.textContent = msg; clearTimeout(toastTimer); if (!stay) toastTimer = setTimeout(() => toast.textContent = '', 5000); }
+addEventListener('reader-trouble', e => say(e.detail));
+/* A picture of a page, which may arrive later. */
+const pageImage = (attrs, doc, n, version) => { const img = h('img', attrs); picture(img, doc, n, version); return img; };
 const attempt = f => async (...a) => { try { return await f(...a); } catch (e) { say(e.message); } };
 
 /* ---------------------------------------------------------------- library */
@@ -64,12 +58,13 @@ async function library() {
       matchMedia('(pointer: coarse)').matches && h('button', {onclick: () => camera.click()}, 'Take a photo'),
       h('button', {onclick: () => { paste.hidden = !paste.hidden; if (!paste.hidden) $('textarea', paste).focus(); }}, 'Paste text'),
       !docs.length && h('button', {onclick: attempt(async () => { location.hash = '#/read/' + (await api('sample', {method: 'POST'})).id; })}, 'Try a sample')),
+    h('p', {class: 'small kept'}, where),
     file, camera, paste);
   fill(main, h('div', {class: 'wrap'}, drop,
     docs.length > 0 && h('ul', {class: 'docs'}, docs.map(d => h('li', {},
       h('a', {class: 'open', href: `#/read/${d.id}/${d.last_page + 1}`},
         d.kind === 'text' ? h('span', {class: 'thumb', 'aria-hidden': 'true'}, d.opening)
-          : h('img', {class: 'thumb', alt: '', loading: 'lazy', src: `/api/documents/${d.id}/pages/0/image?${d.waiting}`}),
+          : pageImage({class: 'thumb', alt: '', loading: 'lazy'}, d.id, 0, d.waiting),
         h('span', {}, h('strong', {}, d.title), h('span', {class: 'small'}, status(d)))),
       h('button', {class: 'plain', 'aria-label': 'Rename ' + d.title, onclick: attempt(async () => {
         const t = prompt('Name', d.title);
@@ -90,10 +85,8 @@ function status(d) {
 async function upload(files) {
   let last;
   for (const f of files) {
-    say(`Adding ${f.name}…`);
-    const body = new FormData();
-    body.append('file', f);
-    try { last = await api('documents', {method: 'POST', body}); say(`Added ${last.title}`); }
+    say(`Adding ${f.name}…`, true);
+    try { last = await api('documents', {method: 'POST', file: f}); say(`Added ${last.title}`); }
     catch (e) { say(`${f.name}: ${e.message}`); }
   }
   if (last && files.length === 1) location.hash = '#/read/' + last.id;
@@ -151,7 +144,7 @@ function drawPage() {
     doc.kind !== 'text' && page.status !== 'waiting' && h('select', {'aria-label': 'Scan this page again', onchange: attempt(async e => {
         const mine = ticket;
         await api(`documents/${doc.id}/pages/${n - 1}/scan?turn=${e.target.value}`, {method: 'POST'});
-        open.page = {...page, status: 'waiting'};
+        open.page = {...page, status: 'waiting'}; open.scans = Date.now();
         drawPage(); wait(mine, doc.id, n);
       })},
       h('option', {value: '', selected: true, disabled: true}, 'Scan again…'),
@@ -162,7 +155,7 @@ function drawPage() {
   if (page.status === 'waiting') body = h('div', {class: 'notice'}, h('h2', {}, 'Reading this page'), h('p', {}, 'This usually takes a few seconds.'));
   else if (page.status === 'failed') body = h('div', {class: 'notice'}, h('h2', {}, 'This page could not be read'), h('p', {}, page.error));
   else if (!page.text) body = [h('p', {class: 'key small'}, page.has_image ? 'No words on this page. If you can see some, choose “Scan again”.' : 'This page is empty.'),
-    page.has_image && h('div', {class: 'scan'}, h('img', {src: imageUrl(), alt: 'The page'}))];
+    page.has_image && h('div', {class: 'scan'}, shownPage('The page'))];
   else body = view === 'page' ? scanView() : textView();
   const key = prefs.colour !== 'off' && page.text && h('div', {class: 'key small'},
     prefs.colour === 'pos'
@@ -174,7 +167,7 @@ function drawPage() {
   if (open.selected != null) mark(open.selected);
 }
 function swatch(colour, text) { const s = h('span', {}, text); s.style.setProperty('--c', colour); return s; }
-const imageUrl = () => `/api/documents/${open.doc.id}/pages/${open.n - 1}/image?v=${open.page.text.length}-${open.page.origin}`;
+const shownPage = alt => pageImage({alt}, open.doc.id, open.n - 1, `${open.page.text.length}-${open.page.origin}-${open.scans || 0}`);
 
 function cls(t) {
   if (prefs.colour === 'pos') return 'w ' + (TINT[t.upos] || '');
@@ -209,7 +202,7 @@ function textView() {
 const wide = s => [...s].reduce((n, c) => n + (/[.,;:!'’‘|ijlI]/.test(c) ? .5 : /["“”()\-frt]/.test(c) ? .7 : /[mwMW—]/.test(c) ? 1.5 : 1), 0);
 function scanView() {
   const {page} = open;
-  const box = h('div', {class: 'scan', ...reading()}, h('img', {src: imageUrl(), alt: ''}));
+  const box = h('div', {class: 'scan', ...reading()}, shownPage(''));
   let k = 0;
   page.tokens.forEach((t, i) => {
     if (t.kind !== 'word') return;
@@ -337,12 +330,17 @@ const fix = attempt(async (t, was, text) => {
 });
 
 /* ------------------------------------------------------------------ words */
+async function exportAnki() {
+  const url = URL.createObjectURL(new Blob([await api('vocab/anki')], {type: 'text/plain'}));
+  h('a', {href: url, download: 'afrikaans-anki.txt'}).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
 async function words() {
   const mine = ticket;
   const [list, sources] = await Promise.all([api('vocab'), api('sources')]);
   if (mine !== ticket) return;
   fill(main, h('div', {class: 'wrap'},
-    h('div', {class: 'head'}, h('h1', {}, 'My words'), list.length > 0 && h('a', {class: 'button', href: '/api/vocab/anki', download: true}, 'Export for Anki')),
+    h('div', {class: 'head'}, h('h1', {}, 'My words'), list.length > 0 && h('button', {onclick: attempt(exportAnki)}, 'Export for Anki')),
     !list.length ? h('p', {}, 'No words yet. While reading, choose a word and save it here.')
       : h('ul', {class: 'vocab'}, list.map(w => {
         const input = h('input', {value: w.gloss, 'aria-label': 'Meaning of ' + w.lemma, maxlength: '2000',
@@ -353,7 +351,8 @@ async function words() {
           h('button', {class: 'plain danger', 'aria-label': 'Remove ' + w.lemma, onclick: attempt(async () => { await api('vocab/' + w.id, {method: 'DELETE'}); words(); })}, 'Remove'));
       })),
     h('section', {class: 'credits small'}, h('h2', {}, 'Dictionaries and data'),
-      h('ul', {}, sources.map(s => h('li', {}, h('a', {href: s.url, rel: 'noreferrer'}, s.title), ', ' + s.licence))))));
+      h('ul', {}, sources.map(s => h('li', {}, h('a', {href: s.url, rel: 'noreferrer'}, s.title), ', ' + s.licence))),
+      notices && h('p', {}, h('a', {href: notices}, 'All sources and licences')))));
 }
 
 /* ----------------------------------------------------------------- routes */
