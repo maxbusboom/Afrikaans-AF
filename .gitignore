@@ -8,3 +8,5 @@ var/
 # The built website: `python -m reader.site`
 dist/
 .DS_Store
+# Private notes
+language-general-reader-plan.md
